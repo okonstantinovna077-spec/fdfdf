@@ -1,0 +1,185 @@
+import tkinter as tk
+from tkinter import ttk, messagebox
+import json
+import os
+from datetime import datetime
+
+class ExpenseTrackerApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Expense Tracker | Трекер расходов")
+        self.root.geometry("750x550")
+        
+        self.expenses = []
+        self.data_file = "expenses.json"
+        self.categories = ["Еда", "Транспорт", "Развлечения", "Жильё", "Здоровье", "Образование", "Другое"]
+        
+        self._setup_ui()
+        self._load_data()
+
+    def _setup_ui(self):
+        # --- Поля ввода ---
+        input_frame = ttk.LabelFrame(self.root, text="Новый расход", padding=10)
+        input_frame.pack(fill="x", padx=10, pady=5)
+
+        ttk.Label(input_frame, text="Сумма:").grid(row=0, column=0, padx=5)
+        self.amount_var = tk.StringVar()
+        ttk.Entry(input_frame, textvariable=self.amount_var, width=10).grid(row=0, column=1, padx=5)
+
+        ttk.Label(input_frame, text="Категория:").grid(row=0, column=2, padx=5)
+        self.cat_var = tk.StringVar()
+        ttk.Combobox(input_frame, textvariable=self.cat_var, values=self.categories, width=15, state="readonly").grid(row=0, column=3, padx=5)
+
+        ttk.Label(input_frame, text="Дата (ГГГГ-ММ-ДД):").grid(row=0, column=4, padx=5)
+        self.date_var = tk.StringVar()
+        ttk.Entry(input_frame, textvariable=self.date_var, width=12).grid(row=0, column=5, padx=5)
+
+        ttk.Button(input_frame, text="? Добавить расход", command=self._add_expense).grid(row=0, column=6, padx=10)
+
+        # --- Фильтры ---
+        filter_frame = ttk.LabelFrame(self.root, text="Фильтр и расчёт", padding=10)
+        filter_frame.pack(fill="x", padx=10, pady=5)
+
+        ttk.Label(filter_frame, text="Категория:").pack(side="left", padx=5)
+        self.filter_cat_var = tk.StringVar(value="Все")
+        ttk.Combobox(filter_frame, textvariable=self.filter_cat_var, 
+                     values=["Все"] + self.categories, width=15, state="readonly").pack(side="left", padx=5)
+
+        ttk.Label(filter_frame, text="С:").pack(side="left", padx=5)
+        self.filter_start_var = tk.StringVar()
+        ttk.Entry(filter_frame, textvariable=self.filter_start_var, width=10).pack(side="left", padx=5)
+
+        ttk.Label(filter_frame, text="По:").pack(side="left", padx=5)
+        self.filter_end_var = tk.StringVar()
+        ttk.Entry(filter_frame, textvariable=self.filter_end_var, width=10).pack(side="left", padx=5)
+
+        ttk.Button(filter_frame, text="?? Применить", command=self._apply_filters).pack(side="left", padx=5)
+        ttk.Button(filter_frame, text="?? Рассчитать итог", command=self._calculate_total).pack(side="left", padx=5)
+        
+        self.total_label = ttk.Label(filter_frame, text="Итого: 0.00 ?", font=("Arial", 10, "bold"))
+        self.total_label.pack(side="left", padx=15)
+
+        # --- Таблица ---
+        tree_frame = ttk.Frame(self.root, padding=10)
+        tree_frame.pack(fill="both", expand=True, padx=10, pady=5)
+
+        self.tree = ttk.Treeview(tree_frame, columns=("date", "category", "amount"), show="headings")
+        self.tree.heading("date", text="Дата")
+        self.tree.heading("category", text="Категория")
+        self.tree.heading("amount", text="Сумма (?)")
+        self.tree.column("date", width=120, anchor="center")
+        self.tree.column("category", width=150, anchor="center")
+        self.tree.column("amount", width=100, anchor="e")
+        
+        scrollbar = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscroll=scrollbar.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # --- Кнопки сохранения/загрузки ---
+        io_frame = ttk.Frame(self.root, padding=10)
+        io_frame.pack(fill="x", padx=10, pady=5)
+        ttk.Button(io_frame, text="?? Сохранить в JSON", command=self._save_to_json).pack(side="left", padx=5)
+        ttk.Button(io_frame, text="?? Загрузить из JSON", command=self._load_from_json).pack(side="left", padx=5)
+
+    def _validate_input(self, amount_str, date_str):
+        try:
+            amount = float(amount_str)
+            if amount <= 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Ошибка ввода", "Сумма должна быть положительным числом.")
+            return None, False
+
+        try:
+            datetime.strptime(date_str, "%Y-%m-%d")
+        except ValueError:
+            messagebox.showerror("Ошибка ввода", "Дата должна быть в формате ГГГГ-ММ-ДД.")
+            return None, False
+
+        return amount, True
+
+    def _add_expense(self):
+        amount, valid = self._validate_input(self.amount_var.get(), self.date_var.get())
+        if not valid:
+            return
+
+        category = self.cat_var.get()
+        date = self.date_var.get()
+
+        self.expenses.append({"amount": amount, "category": category, "date": date})
+        self._update_table()
+        
+        # Очистка полей
+        self.amount_var.set("")
+        self.date_var.set("")
+        self.cat_var.set(self.categories[0])
+        self._save_to_json() # Автосохранение
+        messagebox.showinfo("Успех", "Расход добавлен!")
+
+    def _update_table(self, data=None):
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+            
+        display_data = data if data is not None else self.expenses
+        # Сортировка по дате
+        display_data.sort(key=lambda x: x["date"])
+        
+        for exp in display_data:
+            self.tree.insert("", "end", values=(exp["date"], exp["category"], f"{exp['amount']:.2f}"))
+
+    def _get_filtered_data(self):
+        filtered = []
+        cat_filter = self.filter_cat_var.get()
+        start = self.filter_start_var.get()
+        end = self.filter_end_var.get()
+
+        for exp in self.expenses:
+            if cat_filter != "Все" and exp["category"] != cat_filter:
+                continue
+            if start and exp["date"] < start:
+                continue
+            if end and exp["date"] > end:
+                continue
+            filtered.append(exp)
+        return filtered
+
+    def _apply_filters(self):
+        filtered = self._get_filtered_data()
+        self._update_table(filtered)
+        self._calculate_total()
+
+    def _calculate_total(self):
+        filtered = self._get_filtered_data()
+        total = sum(exp["amount"] for exp in filtered)
+        self.total_label.config(text=f"Итого: {total:.2f} ?")
+
+    def _save_to_json(self):
+        try:
+            with open(self.data_file, "w", encoding="utf-8") as f:
+                json.dump(self.expenses, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            messagebox.showerror("Ошибка сохранения", str(e))
+
+    def _load_data(self):
+        if os.path.exists(self.data_file):
+            self._load_from_json(silent=True)
+
+    def _load_from_json(self, silent=False):
+        try:
+            with open(self.data_file, "r", encoding="utf-8") as f:
+                self.expenses = json.load(f)
+            self._update_table()
+            self._apply_filters()
+            if not silent:
+                messagebox.showinfo("Успех", "Данные загружены из файла.")
+        except FileNotFoundError:
+            if not silent:
+                messagebox.showwarning("Файл не найден", "Файл expenses.json не существует.")
+        except json.JSONDecodeError:
+            messagebox.showerror("Ошибка формата", "Файл повреждён или имеет неверный JSON-формат.")
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = ExpenseTrackerApp(root)
+    root.mainloop()

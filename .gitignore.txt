@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+dist/
+build/
+
+# Данные приложения (не коммитим, чтобы не засорять историю)
+expenses.json
+*.log
